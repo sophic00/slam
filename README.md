@@ -7,27 +7,34 @@ friend ── / ──────► POST /api/entries ──► D1 database
 you ───── /read ──► GET  /api/entries ◄── needs OWNER_KEY
 ```
 
-- `public/questions.js`: the questions. Edit this to change the book.
-- `public/index.html`, `fill.js`: the page your friends see. Your name is in `index.html`, `fill.js` and `questions.js`.
-- `public/read.html`, `read.js`: your page.
-- `public/flock.js`: the scene: birds, train and sky. It uses the drawing code in `public/shared/`. Both came from `departures.html` in the ascii-web repo.
-- `worker.js`: saves entries, and checks your key before it returns any.
+- `src/questions.ts`: the questions. Edit this to change the book.
+- `public/index.html`, `src/client/fill.ts`: the page your friends see. Your name is in both, and in `questions.ts`.
+- `public/read.html`, `src/client/read.ts`: your page.
+- `src/client/flock.ts`: the scene: birds, train and sky. It uses the drawing code in `src/client/scene/`. Both came from `departures.html` in the ascii-web repo.
+- `src/worker.ts`: saves entries, and checks your key before it returns any.
+- `src/api.ts`: what the server sends to your page.
+
+Browsers can't run TypeScript, so `npm run build` turns the two pages' scripts into `public/build/`. Wrangler runs it for you before `dev` and `deploy`, and again when you save a file in `src/`. Don't edit or commit `public/build/`.
 
 ## Run it on this machine
 
+You need Node 22.18 or newer.
+
 ```sh
+npm ci
 echo "OWNER_KEY=$(openssl rand -hex 16)" > .dev.vars   # your local key, ignored by version control
-wrangler d1 migrations apply slambook --local
-wrangler dev --ip 127.0.0.1
+npx wrangler d1 migrations apply slambook --local
+npm run dev
 ```
 
 ## Check your changes
 
 ```sh
-npm ci
 npm run check   # lint, typecheck, unit tests, and wrangler deploy --dry-run
 npm run types   # regenerate worker-configuration.d.ts after changing wrangler.jsonc bindings
 ```
+
+TypeScript is installed twice: `@typescript/native` is version 7 and does the type check. `typescript` is version 6, only because typescript-eslint can't use 7 yet.
 
 ## Auto-deploy from GitHub
 
@@ -37,6 +44,8 @@ npm run types   # regenerate worker-configuration.d.ts after changing wrangler.j
 - **GitHub Actions:** Add `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit + Workers Routes Edit + D1 Edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets. Once set, the `deploy` job in `.github/workflows/ci.yml` runs after `check` passes on `main`.
 
 ## Put it on Cloudflare (first time)
+
+Run `npm ci` first.
 
 ```sh
 wrangler login
