@@ -2,13 +2,21 @@ import { QUESTIONS } from "./questions.js";
 import { HOURS, startFlock } from "./flock.js";
 
 const $ = (id) => document.getElementById(id);
-const form = $("book"), label = form.querySelector("label"), answer = $("answer"), go = form.querySelector(".go"), back = $("back"), count = $("count"), note = $("note");
+const form = /** @type {HTMLFormElement} */ ($("book")), label = form.querySelector("label"), answer = /** @type {HTMLTextAreaElement} */ ($("answer")), go = /** @type {HTMLButtonElement} */ (form.querySelector(".go")), back = /** @type {HTMLButtonElement} */ ($("back")), count = $("count"), note = $("note");
 const last = QUESTIONS.length - 1;
 
 // Kept until it is sent, so nothing is lost if the phone reloads the page.
 const DRAFT = "slambook-draft";
-const draft = JSON.parse(sessionStorage.getItem(DRAFT)) ?? { step: 0, said: {} };
-draft.step = Math.min(draft.step, last);
+function loadDraft() {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT));
+    if (saved && Number.isInteger(saved.step) && saved.step >= 0 && saved.said && typeof saved.said === "object" && !Array.isArray(saved.said)) {
+      return { step: Math.min(saved.step, last), said: saved.said };
+    }
+  } catch { /* ignore malformed draft */ }
+  return { step: 0, said: {} };
+}
+const draft = loadDraft();
 const keep = () => sessionStorage.setItem(DRAFT, JSON.stringify(draft));
 
 const firstName = () => draft.said.name.split(/\s+/)[0].slice(0, 14);
@@ -64,7 +72,7 @@ async function send() {
   go.disabled = back.disabled = answer.readOnly = false;
   typed();
   if (status !== 201) {
-    note.textContent = status === 429 ? "Too many at once. Wait a minute, then press Send again." : "That didn't send. Your answers are still here, so press Send again.";
+    note.textContent = status === 429 ? "Too many at once. Wait a minute, then press Send again." : status === 503 ? "This book is full right now." : "That didn't send. Your answers are still here, so press Send again.";
     return;
   }
   sessionStorage.removeItem(DRAFT);
@@ -94,7 +102,7 @@ answer.addEventListener("keydown", (e) => {
   if (!e.repeat) form.requestSubmit();
 });
 // Pressing a button must not take the focus, or a phone would close its keyboard after every answer.
-form.addEventListener("mousedown", (e) => e.target.closest("button") && e.preventDefault());
+form.addEventListener("mousedown", (e) => e.target instanceof Element && e.target.closest("button") && e.preventDefault());
 
 show();
 document.fonts.ready.then(typed);

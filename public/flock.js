@@ -17,9 +17,11 @@ export const HOURS = [
 ].map((o) => ({ ...o, ...Object.fromEntries(["ink", "far", "mid", "land", "rail", "orb"].map((k) => [k, o[k] && hex(o[k])])) }));
 const CROSSING = 3.6; // Seconds for a train to reach the other side.
 let SOFT = 460; // How wide the change of light is, in pixels.
-let hour = 0, now, next, front = { x: 0, on: false }, tints;
+const front = { x: 0, on: false };
+let hour = 0, now, next, tints;
 let N, px, py, vx, vy, tx, ty, since, order, nextX, nextY, cursor = 0;
-let D = {}, train = { x: -1, on: false, wait: 7 }, wind = { x: 0, on: false };
+let D = {};
+const train = { x: -1, on: false, wait: 7 }, wind = { x: 0, on: false };
 let written, asked = null, turn = 0;
 const flock = { idle: [], write };
 
@@ -37,7 +39,7 @@ function spots(text) {
   k.fillText(text, w / 2, sky * .47);
   const d = k.getImageData(0, 0, cw, ch).data, all = [];
   for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) if (d[(y * cw + x) * 4 + 3] > 120) all.push([x * 3 + Math.random() * 3, y * 3 + Math.random() * 3]);
-  if (!all.length) return spots("hello"); // A name made of characters that leave no mark.
+  if (!all.length) return text === "hello" ? [] : spots("hello"); // A name made of characters that leave no mark.
   const out = [];
   for (let i = 0; i < N; i++) out.push(all[(Math.random() * all.length) | 0]);
   return out.sort((a, b) => a[0] - b[0]);
@@ -53,6 +55,7 @@ function begin(s) {
   // Birds and places are both sorted from left to right, so each bird moves to a nearby letter.
   written = asked; asked = null;
   const to = spots(written);
+  if (!to.length) return;
   order = [...tx.keys()].sort((a, b) => tx[a] - tx[b]);
   nextX = to.map((p) => p[0]); nextY = to.map((p) => p[1]);
   cursor = 0;
@@ -75,7 +78,7 @@ function layout(s) {
   SOFT = Math.min(460, w * .6);
   if (!N) return;
   const to = spots(written);
-  [...tx.keys()].sort((a, b) => tx[a] - tx[b]).forEach((b, i) => { tx[b] = to[i][0]; ty[b] = to[i][1]; });
+  if (to.length) [...tx.keys()].sort((a, b) => tx[a] - tx[b]).forEach((b, i) => { tx[b] = to[i][0]; ty[b] = to[i][1]; });
   train.on = wind.on = false; train.x = -20;
 }
 
@@ -134,10 +137,14 @@ function step(s, dt) {
 }
 
 function draw(s) {
-  const { grid: g, time } = s, { w, h, sky, size } = D;
+  const { grid: g, time } = s;
   g.sky = { stops: [now.sky, next.sky], mix: [front.on ? 1 : 0, 0], front: front.x, soft: SOFT };
   // Every column has its own light, because the next hour arrives from the left.
-  if (tints?.ink.length !== g.cols) tints = Object.fromEntries(["ink", "far", "mid", "land", "rail"].map((k) => [k, Array.from({ length: g.cols }, () => [0, 0, 0])]).concat([["day", new Float32Array(g.cols)], ["k", new Float32Array(g.cols)]]));
+  if (tints?.ink.length !== g.cols) tints = {
+    ...Object.fromEntries(["ink", "far", "mid", "land", "rail"].map((k) => [k, Array.from({ length: g.cols }, () => [0, 0, 0])])),
+    day: new Float32Array(g.cols),
+    k: new Float32Array(g.cols),
+  };
   for (let x = 0; x < g.cols; x++) {
     const k = (tints.k[x] = front.on ? clamp((front.x - (x + .5) * g.cw) / SOFT) : 0);
     for (const n of ["ink", "far", "mid", "land", "rail"]) for (let c = 0; c < 3; c++) tints[n][x][c] = mix(now[n][c], next[n][c], k);
@@ -252,7 +259,8 @@ export function startFlock(text, at = 0) {
       layout(s);
       N = n;
       [px, py, vx, vy, tx, ty, since] = Array.from({ length: 7 }, () => new Float32Array(N));
-      spots(written).forEach((p, i) => { tx[i] = p[0]; ty[i] = p[1]; px[i] = D.w * Math.random(); py[i] = D.sky * Math.random() * .8; });
+      const start = spots(written);
+      if (start.length) start.forEach((p, i) => { tx[i] = p[0]; ty[i] = p[1]; px[i] = D.w * Math.random(); py[i] = D.sky * Math.random() * .8; });
     },
     resize: layout,
     click: () => { if (!train.on) asked = written; },
