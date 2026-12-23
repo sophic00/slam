@@ -46,6 +46,13 @@ jobs:
           fi
       - uses: actions/checkout@v4
         if: steps.cfg.outputs.enabled == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.cfg.outputs.enabled == 'true'
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci # wrangler builds the pages' scripts before it deploys, and that needs esbuild.
+        if: steps.cfg.outputs.enabled == 'true'
       - name: Deploy Worker
         if: steps.cfg.outputs.enabled == 'true'
         uses: cloudflare/wrangler-action@v4

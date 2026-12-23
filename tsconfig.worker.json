@@ -1,0 +1,10 @@
+{
+  // The server and its tests.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "types": ["node"]
+  },
+  "include": ["src/worker.ts", "src/api.ts", "src/questions.ts", "tests", "worker-configuration.d.ts"]
+}

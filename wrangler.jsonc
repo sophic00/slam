@@ -13,6 +13,8 @@
     "traces": { "enabled": false }
   },
   "routes": [{ "pattern": "slam.sophic.dev", "custom_domain": true }],
+  // The pages' scripts are built from src/client into public/build before every dev, dry run and deploy.
+  "build": { "command": "npm run build", "watch_dir": "src" },
   // Static files are served from public/; API paths always go straight to the worker.
   "assets": { "directory": "public", "run_worker_first": ["/api/*"] },
   "d1_databases": [{ "binding": "DB", "database_name": "slambook", "database_id": "4fd06d09-f06c-4f2c-9f9c-051f4a0c98ce" }],
