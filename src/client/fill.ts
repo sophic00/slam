@@ -1,16 +1,21 @@
-import { QUESTIONS } from "./questions.js";
-import { HOURS, startFlock } from "./flock.js";
+import { QUESTIONS } from "../questions.ts";
+import { find } from "./dom.ts";
+import { HOURS, startFlock } from "./flock.ts";
 
-const $ = (id) => document.getElementById(id);
-const form = /** @type {HTMLFormElement} */ ($("book")), label = form.querySelector("label"), answer = /** @type {HTMLTextAreaElement} */ ($("answer")), go = /** @type {HTMLButtonElement} */ (form.querySelector(".go")), back = /** @type {HTMLButtonElement} */ ($("back")), count = $("count"), note = $("note");
+interface Draft { step: number; said: Record<string, string> }
+
+const form = find("#book", HTMLFormElement), done = find("#done", HTMLElement);
+const label = find("label", HTMLLabelElement, form), answer = find("#answer", HTMLTextAreaElement);
+const go = find(".go", HTMLButtonElement, form), back = find("#back", HTMLButtonElement);
+const count = find("#count", HTMLElement), note = find("#note", HTMLElement);
 const last = QUESTIONS.length - 1;
 
 // Kept until it is sent, so nothing is lost if the phone reloads the page.
 const DRAFT = "slambook-draft";
-function loadDraft() {
+function loadDraft(): Draft {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(DRAFT));
-    if (saved && Number.isInteger(saved.step) && saved.step >= 0 && saved.said && typeof saved.said === "object" && !Array.isArray(saved.said)) {
+    const saved = JSON.parse(sessionStorage.getItem(DRAFT) ?? "null") as Partial<Draft> | null;
+    if (saved && typeof saved.step === "number" && Number.isInteger(saved.step) && saved.step >= 0 && saved.said && typeof saved.said === "object" && !Array.isArray(saved.said)) {
       return { step: Math.min(saved.step, last), said: saved.said };
     }
   } catch { /* ignore malformed draft */ }
@@ -21,17 +26,17 @@ const keep = () => sessionStorage.setItem(DRAFT, JSON.stringify(draft));
 
 const firstName = () => draft.said.name.split(/\s+/)[0].slice(0, 14);
 /** The birds repeat the last answer if it is short. Otherwise the question has its own word. */
-function wordFor(step) {
+function wordFor(step: number): string {
   if (step === 1) return firstName();
   const before = step && draft.said[QUESTIONS[step - 1].id];
   return before && before.length <= 14 ? before : QUESTIONS[step].birds;
 }
 /** The book starts in the morning and ends at night. */
-const hourFor = (step) => Math.round((step / last) * (HOURS.length - 1));
+const hourFor = (step: number): number => Math.round((step / last) * (HOURS.length - 1));
 
 const flock = startFlock(wordFor(draft.step), hourFor(draft.step));
 
-function show() {
+function show(): void {
   const { step, said } = draft, q = QUESTIONS[step];
   label.textContent = q.ask;
   answer.value = said[q.id] ?? "";
@@ -46,14 +51,14 @@ function show() {
 }
 
 /** Fit the box and the button to what is in it. */
-function typed() {
+function typed(): void {
   answer.style.height = "auto";
   answer.style.height = answer.scrollHeight + "px";
   const empty = !answer.value.trim();
   go.textContent = draft.step === last ? "Send" : draft.step && empty ? "Skip" : "Next";
 }
 
-function move(by) {
+function move(by: number): void {
   draft.said[QUESTIONS[draft.step].id] = answer.value.trim();
   draft.step += by;
   keep();
@@ -62,7 +67,7 @@ function move(by) {
   answer.focus();
 }
 
-async function send() {
+async function send(): Promise<void> {
   draft.said[QUESTIONS[last].id] = answer.value.trim();
   keep();
   go.disabled = back.disabled = answer.readOnly = true;
@@ -77,8 +82,8 @@ async function send() {
   }
   sessionStorage.removeItem(DRAFT);
   form.hidden = true;
-  $("done").hidden = false;
-  const thanks = $("done").querySelector("h2");
+  done.hidden = false;
+  const thanks = find("h2", HTMLHeadingElement, done);
   thanks.textContent = `Thank you, ${draft.said.name}.`;
   thanks.focus();
   flock.idle = [firstName(), "thank you"];
@@ -90,9 +95,11 @@ form.addEventListener("submit", (e) => {
   if (go.disabled) return;
   if (draft.step === 0 && !answer.value.trim()) {
     note.textContent = "Write your name first, so I know whose page this is.";
-    return answer.focus();
+    answer.focus();
+    return;
   }
-  draft.step === last ? send() : move(1);
+  if (draft.step === last) void send();
+  else move(1);
 });
 back.addEventListener("click", () => move(-1));
 answer.addEventListener("input", () => { typed(); draft.said[QUESTIONS[draft.step].id] = answer.value; keep(); });
@@ -102,8 +109,8 @@ answer.addEventListener("keydown", (e) => {
   if (!e.repeat) form.requestSubmit();
 });
 // Pressing a button must not take the focus, or a phone would close its keyboard after every answer.
-form.addEventListener("mousedown", (e) => e.target instanceof Element && e.target.closest("button") && e.preventDefault());
+form.addEventListener("mousedown", (e) => { if (e.target instanceof Element && e.target.closest("button")) e.preventDefault(); });
 
 show();
-document.fonts.ready.then(typed);
+void document.fonts.ready.then(typed);
 if (matchMedia("(pointer: fine)").matches) answer.focus();
