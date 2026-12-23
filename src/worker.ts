@@ -1,4 +1,5 @@
-import { QUESTIONS } from "./public/questions.js";
+import type { EntriesPage, Entry } from "./api.ts";
+import { QUESTIONS } from "./questions.ts";
 
 const MAX_BODY = 8000;
 const MAX_ENTRIES = 1000;
@@ -12,6 +13,10 @@ const API_HEADERS = {
   "vary": "authorization",
 };
 
+/** A row of the entries table. */
+interface Row { id: number; name: string; answers: string; created_at: string }
+type Body = { text: string; error?: undefined } | { error: 400 | 413 };
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -24,7 +29,7 @@ export default {
 
     // Slows down spam and guesses at the key. Nothing about the visitor is stored.
     const ip = request.headers.get("cf-connecting-ip") ?? "local";
-    let success;
+    let success: boolean;
     try {
       ({ success } = await env.LIMIT.limit({ key: `${request.method} ${ip}` }));
     } catch {
@@ -34,10 +39,10 @@ export default {
 
     return request.method === "POST" ? addEntry(request, env, url) : listEntries(request, env, url);
   },
-};
+} satisfies ExportedHandler<Env>;
 
 /** Anyone with the link may add an entry. Nothing comes back but "ok". */
-async function addEntry(request, env, url) {
+async function addEntry(request: Request, env: Env, url: URL): Promise<Response> {
   const origin = request.headers.get("origin");
   if ((origin && origin !== url.origin) || request.headers.get("sec-fetch-site") === "cross-site") {
     return reply(403, { error: "origin" });
@@ -62,7 +67,7 @@ async function addEntry(request, env, url) {
 }
 
 /** Only the owner may read. */
-async function listEntries(request, env, url) {
+async function listEntries(request: Request, env: Env, url: URL): Promise<Response> {
   if (!(await isOwner(request, env))) return reply(401, { error: "key" });
 
   const rawLimit = url.searchParams.get("limit");
@@ -75,25 +80,25 @@ async function listEntries(request, env, url) {
     const stmt = before
       ? env.DB.prepare("SELECT id, name, answers, created_at FROM entries WHERE id < ? ORDER BY id DESC LIMIT ?").bind(before, limit + 1)
       : env.DB.prepare("SELECT id, name, answers, created_at FROM entries ORDER BY id DESC LIMIT ?").bind(limit + 1);
-    const { results } = await stmt.all();
+    const { results } = await stmt.all<Row>();
     const hasMore = results.length > limit;
     const page = hasMore ? results.slice(0, limit) : results;
     const entries = page.map((r) => ({ id: r.id, name: r.name, at: r.created_at, answers: parseAnswers(r.answers) }));
     const nextBefore = hasMore && page.length ? page[page.length - 1].id : null;
-    return reply(200, { entries, nextBefore });
+    return reply(200, { entries, nextBefore } satisfies EntriesPage);
   } catch {
     return reply(500, { error: "server" });
   }
 }
 
 /** Stream the request body up to maxBytes UTF-8 bytes without buffering unbounded payloads. */
-async function readBody(request, maxBytes) {
+async function readBody(request: Request, maxBytes: number): Promise<Body> {
   const cl = request.headers.get("content-length");
   if (cl !== null && /^\d+$/.test(cl.trim()) && Number(cl) > maxBytes) return { error: 413 };
   if (!request.body) return { text: "" };
 
   const reader = request.body.getReader();
-  const chunks = [];
+  const chunks: Uint8Array[] = [];
   let total = 0;
   try {
     while (true) {
@@ -124,7 +129,7 @@ async function readBody(request, maxBytes) {
 }
 
 /** Remove C0/C1 controls (except newline) and BiDi/invisible formatting characters, collapsing excess newlines. */
-const clean = (s) =>
+const clean = (s: string): string =>
   s
     .replace(/\r\n?/g, "\n")
     // eslint-disable-next-line no-control-regex
@@ -132,11 +137,11 @@ const clean = (s) =>
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 
-const hasVisible = (s) => s.replace(/[\s\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/gu, "").length > 0;
+const hasVisible = (s: string): boolean => s.replace(/[\s\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/gu, "").length > 0;
 
-function parseAnswers(raw) {
+function parseAnswers(raw: string): Entry["answers"] {
   try {
-    const parsed = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [["(unreadable entry)", ""]];
@@ -144,26 +149,26 @@ function parseAnswers(raw) {
 }
 
 /** Turn a request body into { name, answers }, or null if it isn't a proper entry. */
-function readEntry(body) {
-  let given;
+function readEntry(body: string): Pick<Entry, "name" | "answers"> | null {
+  let given: unknown;
   try { given = JSON.parse(body); } catch { return null; }
   if (!given || typeof given !== "object" || Array.isArray(given)) return null;
-  const said = {};
+  const said: Record<string, string> = {};
   for (const q of QUESTIONS) {
-    const text = Object.hasOwn(given, q.id) ? given[q.id] : "";
+    const text: unknown = Object.hasOwn(given, q.id) ? (given as Record<string, unknown>)[q.id] : "";
     if (typeof text !== "string" || text.length > q.max) return null;
     said[q.id] = clean(text);
   }
   if (!hasVisible(said.name)) return null;
-  return { name: said.name, answers: QUESTIONS.filter((q) => q.id !== "name" && hasVisible(said[q.id])).map((q) => [q.ask, said[q.id]]) };
+  return { name: said.name, answers: QUESTIONS.filter((q) => q.id !== "name" && hasVisible(said[q.id])).map((q): [string, string] => [q.ask, said[q.id]]) };
 }
 
 /** Compare hashes, so the time it takes says nothing about the key. Without a key set, nobody gets in. */
-async function isOwner(request, env) {
+async function isOwner(request: Request, env: Env): Promise<boolean> {
   const match = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "");
   if (!env.OWNER_KEY || !match) return false;
   const [a, b] = await Promise.all([match[1], env.OWNER_KEY].map((s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
-const reply = (status, data, extra = {}) => Response.json(data, { status, headers: { ...API_HEADERS, ...extra } });
+const reply = (status: number, data: unknown, extra: Record<string, string> = {}): Response => Response.json(data, { status, headers: { ...API_HEADERS, ...extra } });

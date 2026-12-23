@@ -1,21 +1,32 @@
 import assert from "node:assert/strict";
 import { timingSafeEqual } from "node:crypto";
 import { test } from "node:test";
+import type { EntriesPage } from "../src/api.ts";
 
 // Cloudflare Workers exposes crypto.subtle.timingSafeEqual; Node keeps it on node:crypto.
 if (typeof crypto.subtle.timingSafeEqual !== "function") {
-  crypto.subtle.timingSafeEqual = (a, b) => timingSafeEqual(new Uint8Array(a), new Uint8Array(b));
+  crypto.subtle.timingSafeEqual = (a, b) => timingSafeEqual(new Uint8Array(a as ArrayBuffer), new Uint8Array(b as ArrayBuffer));
 }
 
-const { default: worker } = await import("../worker.js");
+const { default: worker } = await import("../src/worker.ts");
 
 const ORIGIN = "https://slam.sophic.dev";
 const SECRET = "0123456789abcdef0123456789abcdef";
 
-function makeEnv({ owner = SECRET, limitOk = true, limitThrows = false, dbThrows = false, rows = [], insertChanges = 1 } = {}) {
-  const inserted = [];
-  const queries = [];
-  return {
+interface Fakes {
+  owner?: string;
+  limitOk?: boolean;
+  limitThrows?: boolean;
+  dbThrows?: boolean;
+  rows?: { id: number; name: string; answers: string; created_at: string }[];
+  insertChanges?: number;
+}
+
+/** A stand-in for the Worker's bindings, with only the parts it calls. It also keeps what was asked of it. */
+function makeEnv({ owner = SECRET, limitOk = true, limitThrows = false, dbThrows = false, rows = [], insertChanges = 1 }: Fakes = {}) {
+  const inserted: unknown[][] = [];
+  const queries: { sql: string; params: unknown[] }[] = [];
+  const env = {
     OWNER_KEY: owner,
     inserted,
     queries,
@@ -26,10 +37,10 @@ function makeEnv({ owner = SECRET, limitOk = true, limitThrows = false, dbThrows
       },
     },
     DB: {
-      prepare(sql) {
-        let params = [];
+      prepare(sql: string) {
+        let params: unknown[] = [];
         const stmt = {
-          bind(...args) { params = args; return stmt; },
+          bind(...args: unknown[]) { params = args; return stmt; },
           async run() {
             if (dbThrows) throw new Error("db boom");
             queries.push({ sql, params });
@@ -46,9 +57,10 @@ function makeEnv({ owner = SECRET, limitOk = true, limitThrows = false, dbThrows
       },
     },
   };
+  return env as unknown as Env & Pick<typeof env, "inserted" | "queries">;
 }
 
-function assertApiHeaders(res) {
+function assertApiHeaders(res: Response) {
   assert.equal(res.headers.get("cache-control"), "no-store");
   assert.equal(res.headers.get("x-content-type-options"), "nosniff");
   assert.equal(res.headers.get("x-robots-tag"), "noindex");
@@ -57,7 +69,8 @@ function assertApiHeaders(res) {
   assert.equal(res.headers.get("vary"), "authorization");
 }
 
-const req = (path, init = {}) => new Request(`${ORIGIN}${path}`, init);
+/** `duplex` is what Node needs before it sends a stream. */
+const req = (path: string, init: RequestInit<IncomingRequestCfProperties> & { duplex?: "half" } = {}) => new Request<unknown, IncomingRequestCfProperties>(`${ORIGIN}${path}`, init);
 
 test("unknown paths return 404 with security headers", async () => {
   const r = await worker.fetch(req("/nope"), makeEnv());
@@ -165,9 +178,9 @@ test("POST validates JSON shape, strips control/BiDi chars, keeps emoji, and enf
   );
   assert.equal(created.status, 201);
   assertApiHeaders(created);
-  assert.equal(({}).polluted, undefined);
+  assert.equal("polluted" in {}, false);
   assert.equal(envOk.inserted[0][0], "Asha");
-  assert.deepEqual(JSON.parse(envOk.inserted[0][1]), [
+  assert.deepEqual(JSON.parse(String(envOk.inserted[0][1])), [
     ["Our best memory?", "line1\n\nline2"],
     ["A book I should read?", "👨‍👩‍👧"],
   ]);
@@ -198,7 +211,7 @@ test("GET checks Bearer auth strictly, paginates, survives corrupt rows, and han
   const ok = await worker.fetch(req("/api/entries?limit=2&before=10", { headers: { authorization: `bearer ${SECRET}` } }), envList);
   assert.equal(ok.status, 200);
   assertApiHeaders(ok);
-  const data = await ok.json();
+  const data = (await ok.json()) as EntriesPage;
   assert.equal(data.nextBefore, 2);
   assert.equal(data.entries.length, 2);
   assert.deepEqual(data.entries[1].answers, [["(unreadable entry)", ""]]);

@@ -1,9 +1,16 @@
+export interface Question {
+  id: string;
+  /** The question. */
+  ask: string;
+  /** What the birds write while it is asked, unless they can repeat a short answer to the one before. */
+  birds: string;
+  /** The longest answer, in characters. */
+  max: number;
+}
+
 // Edit this list to change the book. The page and the server both read it.
-//   ask    the question
-//   birds  what the birds write while it is asked, unless they can repeat a short answer to the one before
-//   max    the longest answer, in characters
 // Keep "name" first. Every other question can be skipped.
-export const QUESTIONS = [
+export const QUESTIONS: readonly Question[] = [
   { id: "name", ask: "What's your name?", birds: "Vaibhav", max: 40 },
   { id: "word", ask: "Me, in one word?", birds: "hello", max: 40 },
   { id: "drink", ask: "Am I a tea or coffee person?", birds: "chai", max: 60 },
