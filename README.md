@@ -21,15 +21,28 @@ wrangler d1 migrations apply slambook --local
 wrangler dev --ip 127.0.0.1
 ```
 
-## Put it on Cloudflare
+## Check your changes
 
-Nothing leaves this machine until you run these.
+```sh
+npm ci
+npm run check   # lint, typecheck, unit tests, and wrangler deploy --dry-run
+npm run types   # regenerate worker-configuration.d.ts after changing wrangler.jsonc bindings
+```
+
+## Auto-deploy from GitHub
+
+`.github/workflows/ci.yml` runs `npm run check` on every push and pull request. To auto-deploy `main` to `https://slam.sophic.dev`, pick **one** of:
+
+- **Cloudflare Workers Builds (recommended):** Dashboard → **Workers & Pages** → `slambook` → **Settings** → **Builds** → **Connect** → `sophic00/slam` (Build command: `npm run check`, Deploy command: `npx wrangler deploy`).
+- **GitHub Actions:** Add `CLOUDFLARE_API_TOKEN` (Workers Scripts Edit + Workers Routes Edit + D1 Edit) and `CLOUDFLARE_ACCOUNT_ID` as repository secrets. Once set, the `deploy` job in `.github/workflows/ci.yml` runs after `check` passes on `main`.
+
+## Put it on Cloudflare (first time)
 
 ```sh
 wrangler login
 wrangler d1 create slambook                      # copy the database_id it prints into wrangler.jsonc
 wrangler d1 migrations apply slambook --remote
-wrangler deploy                                  # prints the link to share
+wrangler deploy
 openssl rand -hex 16                             # your key: keep it in a password manager
 wrangler secret put OWNER_KEY                    # paste the key
 ```
