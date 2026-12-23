@@ -4,7 +4,7 @@ Friends open the link and answer a few one-line questions. Only you can read the
 
 ```
 friend ── / ──────► POST /api/entries ──► D1 database
-you ───── /read ──► GET  /api/entries ◄── needs OWNER_KEY
+you ───── /read ──► GET/DELETE /api/entries ◄── needs OWNER_KEY
 ```
 
 - `src/questions.ts`: the questions. Edit this to change the book.

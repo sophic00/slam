@@ -56,6 +56,16 @@ nav button:focus-visible { outline-offset: 0; }
 #pages section:focus-visible { outline-offset: -2px; }
 dt { opacity: 0.75; }
 dd { font-size: 1.2rem; font-weight: 700; line-height: 1.4; margin-bottom: 0.9rem; overflow-wrap: anywhere; white-space: pre-line; }
+.entry-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem 1.4rem; margin-top: 0.25rem; }
+.entry-actions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem 1.4rem; }
+.entry-actions button { position: relative; font-weight: 600; }
+.entry-actions button::after { content: ""; position: absolute; inset: -9px -8px; }
+.entry-actions .delete { opacity: 0.75; }
+.entry-actions button:hover { opacity: 1; text-decoration: underline; text-underline-offset: 0.22em; }
+.entry-actions .confirm { color: var(--lamp); font-weight: 700; }
+.entry-actions button:disabled { opacity: 0.6; cursor: default; text-decoration: none; }
+.entry-note { margin-top: 0.4rem; color: var(--lamp); }
+.entry-note:empty { display: none; }
 
 @media (max-width: 760px) {
   :root { --band: 248px; }

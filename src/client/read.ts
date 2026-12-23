@@ -2,21 +2,25 @@ import type { EntriesPage, Entry } from "../api.ts";
 import { find } from "./dom.ts";
 import { HOURS, startFlock } from "./flock.ts";
 
+interface Item { entry: Entry; button: HTMLButtonElement }
+
 const door = find("#door", HTMLFormElement), key = find("#key", HTMLInputElement), note = find("#note", HTMLElement);
 const pages = find("#pages", HTMLElement), lock = find("#lock", HTMLButtonElement);
 const nav = find("nav", HTMLElement, pages), panel = find("section", HTMLElement, pages);
 const KEY = "slambook-key";
 const flock = startFlock("slam book", 0);
-let hour = 0, activeSecret = "", nextBefore: number | null = null;
-let entryButtons: HTMLButtonElement[] = [], more: HTMLButtonElement | null = null;
+let hour = 0, activeSecret = "", nextBefore: number | null = null, currentId: number | null = null;
+let items: Item[] = [], more: HTMLButtonElement | null = null;
+const deleting = new Set<number>();
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text: string): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { textContent: text });
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, text = ""): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { textContent: text });
 const day = (at: string): string => new Date(at).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+const auth = (secret: string): Record<string, string> => ({ authorization: `Bearer ${secret}` });
 
 /** Null if there is no connection. */
 async function fetchPage(secret: string, before: number | null = null): Promise<Response | null> {
   const qs = before ? `?before=${before}` : "";
-  return fetch(`/api/entries${qs}`, { headers: { authorization: `Bearer ${secret}` } }).catch(() => null);
+  return fetch(`/api/entries${qs}`, { headers: auth(secret) }).catch(() => null);
 }
 
 /** Take the entries out of a reply, and remember where the next page starts. */
@@ -46,20 +50,24 @@ async function open(secret: string): Promise<void> {
   fail(r);
 }
 
-function makeLink(entry: Entry): HTMLButtonElement {
-  const link = el("button", entry.name);
-  link.type = "button";
-  link.addEventListener("click", () => show(entry, link));
-  return link;
+function makeButton(text: string, onClick: () => void, cls?: string): HTMLButtonElement {
+  const b = el("button", text);
+  b.type = "button";
+  if (cls) b.className = cls;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function makeItem(entry: Entry): Item {
+  const button = makeButton(entry.name, () => show(entry, button));
+  return { entry, button };
 }
 
 function syncMore(): void {
   more?.remove();
   more = null;
   if (nextBefore === null) return;
-  more = el("button", "Load older");
-  more.type = "button";
-  more.addEventListener("click", () => void loadOlder());
+  more = makeButton("Load older", () => void loadOlder());
   nav.append(more);
 }
 
@@ -77,28 +85,117 @@ async function loadOlder(): Promise<void> {
     }
     return;
   }
-  const added = (await unpack(r)).map(makeLink);
-  entryButtons.push(...added);
-  more.before(...added);
+  const added = (await unpack(r)).map(makeItem);
+  items.push(...added);
+  more.before(...added.map((item) => item.button));
   syncMore();
 }
 
 function list(entries: Entry[]): void {
   door.hidden = true;
   pages.hidden = lock.hidden = false;
-  entryButtons = entries.map(makeLink);
-  nav.replaceChildren(...entryButtons);
+  deleting.clear();
+  items = entries.map(makeItem);
+  nav.replaceChildren(...items.map((item) => item.button));
   syncMore();
-  if (entries.length) show(entries[0], entryButtons[0]);
-  else panel.replaceChildren(el("p", "No pages yet. Send your friends the link and they will show up here."));
+  if (items.length) show(items[0].entry, items[0].button);
+  else showEmpty();
+}
+
+function showEmpty(): void {
+  currentId = null;
+  const text = nextBefore !== null
+    ? "No pages loaded. Press Load older to read more."
+    : "No pages yet. Send your friends the link and they will show up here.";
+  panel.replaceChildren(el("p", text));
+  hour = 0;
+  flock.write("slam book", 0);
+}
+
+function dropEntry(id: number): void {
+  const idx = items.findIndex((item) => item.entry.id === id);
+  if (idx === -1) return;
+  items[idx].button.remove();
+  items.splice(idx, 1);
+  if (currentId !== id) return;
+  if (items.length) {
+    const next = items[Math.min(idx, items.length - 1)];
+    show(next.entry, next.button);
+    next.button.focus();
+  } else {
+    showEmpty();
+    (more ?? panel).focus();
+  }
+}
+
+async function remove(entry: Entry, yes: HTMLButtonElement, cancel: HTMLButtonElement, status: HTMLElement): Promise<void> {
+  if (deleting.has(entry.id)) return;
+  deleting.add(entry.id);
+  yes.disabled = cancel.disabled = true;
+  yes.textContent = "Deleting";
+  status.textContent = "";
+  const r = await fetch(`/api/entries/${entry.id}`, { method: "DELETE", headers: auth(activeSecret) }).catch(() => null);
+  deleting.delete(entry.id);
+  if (r?.status === 401) {
+    pages.hidden = lock.hidden = true;
+    return fail(r);
+  }
+  if (r?.ok || r?.status === 404) return dropEntry(entry.id);
+  if (currentId === entry.id) {
+    yes.disabled = cancel.disabled = false;
+    yes.textContent = "Yes, delete";
+    status.textContent = r?.status === 429
+      ? "Too many tries. Wait a minute, then try again."
+      : "Couldn't delete. Check your connection and try again.";
+    cancel.focus();
+  }
+}
+
+function buildFooter(entry: Entry): DocumentFragment {
+  const frag = document.createDocumentFragment();
+  const meta = el("div");
+  meta.className = "entry-meta";
+  const actions = el("div");
+  actions.className = "entry-actions";
+  const status = el("p");
+  status.className = "entry-note";
+  status.setAttribute("role", "status");
+
+  const onEsc = (e: KeyboardEvent): void => {
+    if (e.key === "Escape" && !deleting.has(entry.id)) showIdle(true);
+  };
+
+  const showIdle = (focus = false): void => {
+    actions.removeEventListener("keydown", onEsc);
+    const busy = deleting.has(entry.id);
+    const del = makeButton(busy ? "Deleting" : "Delete", () => showConfirm(), "delete");
+    del.disabled = busy;
+    actions.replaceChildren(del);
+    if (focus) del.focus();
+  };
+
+  const showConfirm = (): void => {
+    status.textContent = "";
+    actions.addEventListener("keydown", onEsc);
+    const yes = makeButton("Yes, delete", () => void remove(entry, yes, cancel, status), "confirm");
+    const cancel = makeButton("Cancel", () => showIdle(true));
+    actions.replaceChildren(el("span", "Delete this page?"), yes, cancel);
+    cancel.focus();
+  };
+
+  showIdle();
+  meta.append(el("p", `Written on ${day(entry.at)}`), actions);
+  frag.append(meta, status);
+  return frag;
 }
 
 function show(entry: Entry, link: HTMLButtonElement): void {
-  for (const other of entryButtons) other.setAttribute("aria-current", String(other === link));
+  currentId = entry.id;
+  for (const item of items) item.button.setAttribute("aria-current", String(item.button === link));
   const answers = document.createElement("dl");
   for (const [question, answer] of entry.answers) answers.append(el("dt", question), el("dd", answer));
   if (!entry.answers.length) answers.append(el("dd", "Left every question blank."));
-  panel.replaceChildren(answers, el("p", `Written on ${day(entry.at)}`));
+  panel.replaceChildren(answers, buildFooter(entry));
   panel.scrollTop = 0;
   hour = (hour + 1) % HOURS.length;
   flock.write(entry.name.split(/\s+/)[0].slice(0, 14), hour);

@@ -83,6 +83,19 @@ test("unsupported methods return 405 with Allow header", async () => {
   assert.equal(r.status, 405);
   assert.equal(r.headers.get("allow"), "GET, POST");
   assertApiHeaders(r);
+
+  const byId = await worker.fetch(req("/api/entries/1", { method: "GET" }), makeEnv());
+  assert.equal(byId.status, 405);
+  assert.equal(byId.headers.get("allow"), "DELETE");
+  assertApiHeaders(byId);
+
+  const nested = await worker.fetch(req("/api/entries/1/extra", { method: "DELETE" }), makeEnv());
+  assert.equal(nested.status, 404);
+  assertApiHeaders(nested);
+
+  const trailing = await worker.fetch(req("/api/entries/", { method: "DELETE" }), makeEnv());
+  assert.equal(trailing.status, 404);
+  assertApiHeaders(trailing);
 });
 
 test("rate limit returns 429 with Retry-After and errors return 500", async () => {
@@ -219,4 +232,37 @@ test("GET checks Bearer auth strictly, paginates, survives corrupt rows, and han
 
   const dbErr = await worker.fetch(req("/api/entries", { headers: { authorization: `Bearer ${SECRET}` } }), makeEnv({ dbThrows: true }));
   assert.equal(dbErr.status, 500);
+});
+
+test("DELETE checks Bearer auth, validates entry id, returns 404 when missing, and handles DB errors", async () => {
+  assert.equal((await worker.fetch(req("/api/entries/3", { method: "DELETE" }), makeEnv())).status, 401);
+  assert.equal((await worker.fetch(req("/api/entries/3", { method: "DELETE", headers: { authorization: "Bearer wrong" } }), makeEnv())).status, 401);
+  assert.equal((await worker.fetch(req("/api/entries/3", { method: "DELETE", headers: { authorization: `Bearer ${SECRET}` } }), makeEnv({ owner: "" }))).status, 401);
+
+  for (const bad of ["0", "01", "-1", "abc", "1.5", "9007199254740993"]) {
+    const r = await worker.fetch(req(`/api/entries/${bad}`, { method: "DELETE", headers: { authorization: `Bearer ${SECRET}` } }), makeEnv());
+    assert.equal(r.status, 400, `expected 400 for id=${bad}`);
+    assertApiHeaders(r);
+  }
+
+  const missing = await worker.fetch(
+    req("/api/entries/99", { method: "DELETE", headers: { authorization: `Bearer ${SECRET}` } }),
+    makeEnv({ insertChanges: 0 }),
+  );
+  assert.equal(missing.status, 404);
+  assertApiHeaders(missing);
+
+  const envOk = makeEnv();
+  const ok = await worker.fetch(req("/api/entries/42", { method: "DELETE", headers: { authorization: `Bearer ${SECRET}` } }), envOk);
+  assert.equal(ok.status, 200);
+  assertApiHeaders(ok);
+  assert.deepEqual(await ok.json(), { ok: true });
+  assert.deepEqual(envOk.queries[0], { sql: "DELETE FROM entries WHERE id = ?", params: [42] });
+
+  const dbErr = await worker.fetch(
+    req("/api/entries/42", { method: "DELETE", headers: { authorization: `Bearer ${SECRET}` } }),
+    makeEnv({ dbThrows: true }),
+  );
+  assert.equal(dbErr.status, 500);
+  assertApiHeaders(dbErr);
 });

@@ -20,11 +20,17 @@ type Body = { text: string; error?: undefined } | { error: 400 | 413 };
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname !== "/api/entries") {
+    const idMatch = /^\/api\/entries\/([^/]+)$/.exec(url.pathname);
+    if (url.pathname === "/api/entries") {
+      if (request.method !== "GET" && request.method !== "POST") {
+        return reply(405, { error: "method" }, { allow: "GET, POST" });
+      }
+    } else if (idMatch) {
+      if (request.method !== "DELETE") {
+        return reply(405, { error: "method" }, { allow: "DELETE" });
+      }
+    } else {
       return new Response("Not found", { status: 404, headers: { ...API_HEADERS, "content-type": "text/plain; charset=utf-8" } });
-    }
-    if (request.method !== "GET" && request.method !== "POST") {
-      return reply(405, { error: "method" }, { allow: "GET, POST" });
     }
 
     // Slows down spam and guesses at the key. Nothing about the visitor is stored.
@@ -37,6 +43,7 @@ export default {
     }
     if (!success) return reply(429, { error: "busy" }, { "retry-after": "60" });
 
+    if (idMatch) return deleteEntry(request, env, idMatch[1]);
     return request.method === "POST" ? addEntry(request, env, url) : listEntries(request, env, url);
   },
 } satisfies ExportedHandler<Env>;
@@ -89,6 +96,22 @@ async function listEntries(request: Request, env: Env, url: URL): Promise<Respon
   } catch {
     return reply(500, { error: "server" });
   }
+}
+
+/** Only the owner may delete an entry. */
+async function deleteEntry(request: Request, env: Env, rawId: string): Promise<Response> {
+  if (!(await isOwner(request, env))) return reply(401, { error: "key" });
+
+  const id = /^[1-9]\d*$/.test(rawId) ? Number(rawId) : 0;
+  if (!id || !Number.isSafeInteger(id)) return reply(400, { error: "invalid" });
+
+  try {
+    const result = await env.DB.prepare("DELETE FROM entries WHERE id = ?").bind(id).run();
+    if (!result.meta?.changes) return reply(404, { error: "missing" });
+  } catch {
+    return reply(500, { error: "server" });
+  }
+  return reply(200, { ok: true });
 }
 
 /** Stream the request body up to maxBytes UTF-8 bytes without buffering unbounded payloads. */
