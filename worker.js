@@ -1,58 +1,169 @@
 import { QUESTIONS } from "./public/questions.js";
 
 const MAX_BODY = 8000;
+const MAX_ENTRIES = 1000;
+const PAGE_SIZE = 100;
+const API_HEADERS = {
+  "cache-control": "no-store",
+  "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+  "referrer-policy": "no-referrer",
+  "x-content-type-options": "nosniff",
+  "x-robots-tag": "noindex",
+  "vary": "authorization",
+};
 
 export default {
   async fetch(request, env) {
-    if (new URL(request.url).pathname !== "/api/entries") return new Response("Not found", { status: 404 });
-    if (request.method !== "GET" && request.method !== "POST") return reply(405, { error: "method" });
+    const url = new URL(request.url);
+    if (url.pathname !== "/api/entries") {
+      return new Response("Not found", { status: 404, headers: { ...API_HEADERS, "content-type": "text/plain; charset=utf-8" } });
+    }
+    if (request.method !== "GET" && request.method !== "POST") {
+      return reply(405, { error: "method" }, { allow: "GET, POST" });
+    }
 
     // Slows down spam and guesses at the key. Nothing about the visitor is stored.
-    const { success } = await env.LIMIT.limit({ key: `${request.method} ${request.headers.get("cf-connecting-ip")}` });
-    if (!success) return reply(429, { error: "busy" });
+    const ip = request.headers.get("cf-connecting-ip") ?? "local";
+    let success;
+    try {
+      ({ success } = await env.LIMIT.limit({ key: `${request.method} ${ip}` }));
+    } catch {
+      return reply(500, { error: "server" });
+    }
+    if (!success) return reply(429, { error: "busy" }, { "retry-after": "60" });
 
-    return request.method === "POST" ? addEntry(request, env) : listEntries(request, env);
+    return request.method === "POST" ? addEntry(request, env, url) : listEntries(request, env, url);
   },
 };
 
 /** Anyone with the link may add an entry. Nothing comes back but "ok". */
-async function addEntry(request, env) {
-  const body = await request.text();
-  if (body.length > MAX_BODY) return reply(413, { error: "too long" });
-  const entry = readEntry(body);
+async function addEntry(request, env, url) {
+  const origin = request.headers.get("origin");
+  if ((origin && origin !== url.origin) || request.headers.get("sec-fetch-site") === "cross-site") {
+    return reply(403, { error: "origin" });
+  }
+  const media = (request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+  if (media !== "application/json") return reply(415, { error: "type" });
+
+  const read = await readBody(request, MAX_BODY);
+  if (read.error) return reply(read.error, { error: read.error === 413 ? "too long" : "invalid" });
+  const entry = readEntry(read.text);
   if (!entry) return reply(400, { error: "invalid" });
-  await env.DB.prepare("INSERT INTO entries (name, answers) VALUES (?, ?)").bind(entry.name, JSON.stringify(entry.answers)).run();
+
+  try {
+    const result = await env.DB.prepare(
+      "INSERT INTO entries (name, answers) SELECT ?, ? WHERE (SELECT COUNT(*) FROM entries) < ?"
+    ).bind(entry.name, JSON.stringify(entry.answers), MAX_ENTRIES).run();
+    if (!result.meta?.changes) return reply(503, { error: "full" });
+  } catch {
+    return reply(500, { error: "server" });
+  }
   return reply(201, { ok: true });
 }
 
 /** Only the owner may read. */
-async function listEntries(request, env) {
+async function listEntries(request, env, url) {
   if (!(await isOwner(request, env))) return reply(401, { error: "key" });
-  const { results } = await env.DB.prepare("SELECT id, name, answers, created_at FROM entries ORDER BY id DESC").all();
-  return reply(200, results.map((r) => ({ id: r.id, name: r.name, at: r.created_at, answers: JSON.parse(r.answers) })));
+
+  const rawLimit = url.searchParams.get("limit");
+  const limit = rawLimit ? Math.min(Math.max(Number.parseInt(rawLimit, 10) || PAGE_SIZE, 1), PAGE_SIZE) : PAGE_SIZE;
+  const rawBefore = url.searchParams.get("before");
+  const before = rawBefore && /^\d+$/.test(rawBefore) ? Number.parseInt(rawBefore, 10) : null;
+  if (rawBefore && (!before || !Number.isSafeInteger(before))) return reply(400, { error: "invalid" });
+
+  try {
+    const stmt = before
+      ? env.DB.prepare("SELECT id, name, answers, created_at FROM entries WHERE id < ? ORDER BY id DESC LIMIT ?").bind(before, limit + 1)
+      : env.DB.prepare("SELECT id, name, answers, created_at FROM entries ORDER BY id DESC LIMIT ?").bind(limit + 1);
+    const { results } = await stmt.all();
+    const hasMore = results.length > limit;
+    const page = hasMore ? results.slice(0, limit) : results;
+    const entries = page.map((r) => ({ id: r.id, name: r.name, at: r.created_at, answers: parseAnswers(r.answers) }));
+    const nextBefore = hasMore && page.length ? page[page.length - 1].id : null;
+    return reply(200, { entries, nextBefore });
+  } catch {
+    return reply(500, { error: "server" });
+  }
+}
+
+/** Stream the request body up to maxBytes UTF-8 bytes without buffering unbounded payloads. */
+async function readBody(request, maxBytes) {
+  const cl = request.headers.get("content-length");
+  if (cl !== null && /^\d+$/.test(cl.trim()) && Number(cl) > maxBytes) return { error: 413 };
+  if (!request.body) return { text: "" };
+
+  const reader = request.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return { error: 413 };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return { error: 400 };
+  }
+
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes) };
+  } catch {
+    return { error: 400 };
+  }
+}
+
+/** Remove C0/C1 controls (except newline) and BiDi/invisible formatting characters, collapsing excess newlines. */
+const clean = (s) =>
+  s
+    .replace(/\r\n?/g, "\n")
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u0009\u000B-\u001F\u007F-\u009F\u200B\u200C\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+
+const hasVisible = (s) => s.replace(/[\s\p{Cf}\u115F\u1160\u2800\u3164\uFFA0]/gu, "").length > 0;
+
+function parseAnswers(raw) {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [["(unreadable entry)", ""]];
+  }
 }
 
 /** Turn a request body into { name, answers }, or null if it isn't a proper entry. */
 function readEntry(body) {
   let given;
   try { given = JSON.parse(body); } catch { return null; }
-  if (!given || typeof given !== "object") return null;
+  if (!given || typeof given !== "object" || Array.isArray(given)) return null;
   const said = {};
   for (const q of QUESTIONS) {
-    const text = given[q.id] ?? "";
+    const text = Object.hasOwn(given, q.id) ? given[q.id] : "";
     if (typeof text !== "string" || text.length > q.max) return null;
-    said[q.id] = text.trim();
+    said[q.id] = clean(text);
   }
-  if (!said.name) return null;
-  return { name: said.name, answers: QUESTIONS.filter((q) => q.id !== "name" && said[q.id]).map((q) => [q.ask, said[q.id]]) };
+  if (!hasVisible(said.name)) return null;
+  return { name: said.name, answers: QUESTIONS.filter((q) => q.id !== "name" && hasVisible(said[q.id])).map((q) => [q.ask, said[q.id]]) };
 }
 
 /** Compare hashes, so the time it takes says nothing about the key. Without a key set, nobody gets in. */
 async function isOwner(request, env) {
-  const [scheme, key] = (request.headers.get("authorization") ?? "").split(" ");
-  if (!env.OWNER_KEY || scheme !== "Bearer" || !key) return false;
-  const [a, b] = await Promise.all([key, env.OWNER_KEY].map((s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
+  const match = /^Bearer (\S+)$/i.exec(request.headers.get("authorization") ?? "");
+  if (!env.OWNER_KEY || !match) return false;
+  const [a, b] = await Promise.all([match[1], env.OWNER_KEY].map((s) => crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))));
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
-const reply = (status, data) => Response.json(data, { status, headers: { "cache-control": "no-store" } });
+const reply = (status, data, extra = {}) => Response.json(data, { status, headers: { ...API_HEADERS, ...extra } });
