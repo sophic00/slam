@@ -8,15 +8,41 @@
  * paintLand: hills and sky in layers. Each layer has its own colour and its own
  * small vocabulary of characters.
  */
-window.Lit = class {
-  constructor(grid) {
+import { INDEX, type GlyphGrid } from "./glyphs.ts";
+import { clamp, mix, type Rgb } from "./math.ts";
+
+/** Sets `out` to the colour of a sample, and may return its own brightness for the letters. */
+export type Skin = (id: number, u: number, v: number, light: number, out: Rgb, x: number, y: number) => number | void;
+/** Half the width of a turned shape at `t`, as a part of its height. */
+export type Profile = (t: number) => number;
+
+interface Outline { r: Float32Array; ny: Float32Array; k: Float32Array }
+
+export class Lit {
+  readonly grid: GlyphGrid;
+  light: [number, number] = [-0.24, -0.34];
+
+  // One entry per sample. Sized by begin().
+  private depth = new Float32Array(0);
+  private lum = new Float32Array(0);
+  private u = new Float32Array(0);
+  private v = new Float32Array(0);
+  private id = new Uint8Array(0);
+  private rgb = new Float32Array(0);
+  // The part of the grid that bodies have touched.
+  private x0 = 1e6;
+  private y0 = 1e6;
+  private x1 = -1;
+  private y1 = -1;
+  private readonly shapes = new Map<Profile, Outline>();
+
+  constructor(grid: GlyphGrid) {
     this.grid = grid;
-    this.light = [-0.24, -0.34];
   }
-  begin() {
+  begin(): void {
     const n = this.grid.W * this.grid.H;
-    if (this.depth?.length !== n) {
-      for (const k of ["depth", "lum", "u", "v"]) this[k] = new Float32Array(n);
+    if (this.depth.length !== n) {
+      for (const k of ["depth", "lum", "u", "v"] as const) this[k] = new Float32Array(n);
       this.id = new Uint8Array(n);
       this.rgb = new Float32Array(n * 3);
       this.depth.fill(-1e6);
@@ -24,9 +50,9 @@ window.Lit = class {
     this.x0 = this.y0 = 1e6;
     this.x1 = this.y1 = -1;
   }
-  span(x, y, rx, ry) {
+  private span(x: number, y: number, rx: number, ry: number): [left: number, right: number, top: number, bottom: number] {
     const { sx, sy, W, H } = this.grid;
-    const b = [Math.max(0, Math.floor((x - rx) / sx)), Math.min(W - 1, Math.ceil((x + rx) / sx)), Math.max(0, Math.floor((y - ry) / sy)), Math.min(H - 1, Math.ceil((y + ry) / sy))];
+    const b: [number, number, number, number] = [Math.max(0, Math.floor((x - rx) / sx)), Math.min(W - 1, Math.ceil((x + rx) / sx)), Math.max(0, Math.floor((y - ry) / sy)), Math.min(H - 1, Math.ceil((y + ry) / sy))];
     if (b[0] <= b[1] && b[2] <= b[3]) {
       this.x0 = Math.min(this.x0, b[0]); this.x1 = Math.max(this.x1, b[1]);
       this.y0 = Math.min(this.y0, b[2]); this.y1 = Math.max(this.y1, b[3]);
@@ -37,7 +63,7 @@ window.Lit = class {
    * A round body. With `s` it is one bead of a limb: u is the way along and v the
    * way across. Without it u and v are the position on the face of the ball.
    */
-  ball(x, y, r, z, id, s, nx = 0, ny = 0) {
+  ball(x: number, y: number, r: number, z: number, id: number, s?: number, nx = 0, ny = 0): void {
     const { sx, sy, W } = this.grid, { depth, lum, u, v, light } = this, b = this.span(x, y, r, r);
     for (let j = b[2]; j <= b[3]; j++) for (let i = b[0]; i <= b[1]; i++) {
       const dx = ((i + 0.5) * sx - x) / r, dy = ((j + 0.5) * sy - y) / r, d2 = dx * dx + dy * dy;
@@ -51,14 +77,14 @@ window.Lit = class {
     }
   }
   /** One sample of a flat shape that the page works out for itself. */
-  spot(i, j, z, id, u, v, light) {
+  spot(i: number, j: number, z: number, id: number, u: number, v: number, light: number): void {
     const { W, H } = this.grid, q = j * W + i;
     if (i < 0 || j < 0 || i >= W || j >= H || z <= this.depth[q]) return;
     this.depth[q] = z; this.id[q] = id; this.u[q] = u; this.v[q] = v; this.lum[q] = light;
     this.x0 = Math.min(this.x0, i); this.x1 = Math.max(this.x1, i); this.y0 = Math.min(this.y0, j); this.y1 = Math.max(this.y1, j);
   }
   /** A small ragged square of samples, for a leaf or a blossom far away. */
-  dab(i, j, n, z, id, u, light) {
+  dab(i: number, j: number, n: number, z: number, id: number, u: number, light: number): void {
     const { W, H } = this.grid, { depth } = this;
     if (i < 0 || j < 0 || i + n > W || j + n > H) return;
     if (i < this.x0) this.x0 = i; if (i + n - 1 > this.x1) this.x1 = i + n - 1; if (j < this.y0) this.y0 = j; if (j + n - 1 > this.y1) this.y1 = j + n - 1;
@@ -68,7 +94,7 @@ window.Lit = class {
     }
   }
   /** A tapering limb from one point to another. */
-  limb(ax, ay, bx, by, r0, r1, z, id, s0 = 0, s1 = 1) {
+  limb(ax: number, ay: number, bx: number, by: number, r0: number, r1: number, z: number, id: number, s0 = 0, s1 = 1): void {
     const dx = bx - ax, dy = by - ay, d = Math.hypot(dx, dy) || 1, n = Math.max(2, Math.ceil(d / Math.max(1.6, Math.min(r0, r1) * 0.45)));
     for (let k = 0; k <= n; k++) { const t = k / n; this.ball(ax + dx * t, ay + dy * t, mix(r0, r1, t), z, id, mix(s0, s1, t), -dy / d, dx / d); }
   }
@@ -76,10 +102,9 @@ window.Lit = class {
    * A turned shape, like a vase or a balloon. `profile(t)` is its half width at
    * t (0 top, 1 bottom) as a part of its height. u is the angle around it.
    */
-  turned(x, y, h, profile, widest, z, id, spin = 0, tilt = 0, pitch = 0) {
+  turned(x: number, y: number, h: number, profile: Profile, widest: number, z: number, id: number, spin = 0, tilt = 0, pitch = 0): void {
     const { sx, sy, W } = this.grid, { depth, lum, u, v, light } = this, c = Math.cos(tilt), s = Math.sin(tilt);
     // The outline is worked out once per shape and then looked up.
-    this.shapes ||= new Map();
     let P = this.shapes.get(profile);
     if (!P) {
       P = { r: new Float32Array(513), ny: new Float32Array(513), k: new Float32Array(513) };
@@ -102,8 +127,8 @@ window.Lit = class {
     }
   }
   /** `skin(id, u, v, light, out, x, y)` sets the colour and may return its own brightness for the letters. */
-  paint(skin) {
-    const { grid: { W, sx, sy }, depth, lum, u, v, id, rgb } = this, out = [0, 0, 0];
+  paint(skin: Skin): void {
+    const { grid: { W, sx, sy }, depth, lum, u, v, id, rgb } = this, out: Rgb = [0, 0, 0];
     for (let j = this.y0; j <= this.y1; j++) for (let i = this.x0, q = j * W + i; i <= this.x1; i++, q++) {
       if (depth[q] < -1e5) continue;
       const l = skin(id[q], u[q], v[q], lum[q], out, (i + 0.5) * sx, (j + 0.5) * sy) ?? lum[q], k = q * 3;
@@ -112,7 +137,7 @@ window.Lit = class {
     }
   }
   /** Lay the bodies over the cells that are already painted. `under` shows between the letters. */
-  over(under, fill = 0.6) {
+  over(under: Rgb, fill = 0.6): void {
     const { cols, rows, W, glyph, fg, bg, lut, quiet } = this.grid, { depth, lum, rgb } = this;
     if (this.x1 < 0) return;
     for (let y = (this.y0 / 3) | 0; y <= Math.min(rows - 1, (this.y1 / 3) | 0); y++) for (let x = this.x0 >> 1; x <= Math.min(cols - 1, this.x1 >> 1); x++) {
@@ -133,17 +158,28 @@ window.Lit = class {
       fg[o] = r; fg[o + 1] = g; fg[o + 2] = b; fg[o + 3] = 255 * quiet[i];
     }
   }
-};
+}
+
 /** Dark, base and pale skin, chosen by m (0 to 1) and then lit, as on the octopus. */
-window.skinTone = ([dark, base, pale], m, light, out) => {
+export function skinTone([dark, base, pale]: readonly [Rgb, Rgb, Rgb], m: number, light: number, out: Rgb): void {
   for (let i = 0; i < 3; i++) {
     const c = m < 0.5 ? mix(dark[i], base[i], m * 2) : mix(base[i], pale[i], m * 2 - 1);
     out[i] = light > 0.62 ? mix(c, pale[i], (light - 0.62) * 1.1) : c * mix(0.36, 1, light / 0.62);
   }
-};
+}
 
 /** What a mark function sets before it returns its character. */
-window.pen = { c: [0, 0, 0], a: 1, set(c, k = 0, a = 1) { this.c[0] = c[0] + k; this.c[1] = c[1] + k; this.c[2] = c[2] + k; this.a = a; } };
+export const pen = {
+  c: [0, 0, 0] as Rgb,
+  a: 1,
+  set(c: Rgb, k = 0, a = 1): void { this.c[0] = c[0] + k; this.c[1] = c[1] + k; this.c[2] = c[2] + k; this.a = a; },
+};
+
+/** Picks the character for a cell, after setting the pen. */
+type Mark = (x: number, y: number, px: number, py: number, depth: number) => string;
+/** One layer of land: a colour for all of it, or one for every column. */
+export type Layer = { top: Float32Array; mark: Mark; rim?: Rgb } & ({ tone: Rgb; tones?: undefined } | { tones: Rgb[]; tone?: undefined });
+
 /**
  * `sky` holds r, g, b per cell. `layers` run from front to back; each has `top`
  * (its upper edge in pixels for every half cell), `tone`, `mark(x, y, px, py, depth)`
@@ -151,12 +187,12 @@ window.pen = { c: [0, 0, 0], a: 1, set(c, k = 0, a = 1) { this.c[0] = c[0] + k; 
  * can hold a colour for every column instead of one `tone`. Without a
  * `sky` the cells above the land are left as they are.
  */
-window.paintLand = (g, sky, skyMark, layers) => {
-  const { cols, rows, W, cw, ch, sx, sy, glyph, fg, bg, lut, quiet } = g, IX = GlyphGrid.INDEX, L = layers.length;
-  const toneOf = (k, x) => (layers[k].tones ? layers[k].tones[x] : layers[k].tone);
+export function paintLand(g: GlyphGrid, sky: ArrayLike<number> | null, skyMark: ((x: number, y: number, px: number, py: number) => string) | null, layers: Layer[]): void {
+  const { cols, rows, cw, ch, sy, glyph, fg, bg, lut, quiet } = g, L = layers.length;
+  const toneOf = (k: number, x: number): Rgb => { const layer = layers[k]; return layer.tones ? layer.tones[x] : layer.tone; };
   for (let y = 0, i = 0; y < rows; y++) for (let x = 0; x < cols; x++, i++) {
     const y0 = y * ch, y1 = y0 + ch, a = x * 2, px = (x + 0.5) * cw, py = y0 + ch * 0.5, o = i * 4;
-    let full = -1, edge = false, solid = 1, r = sky?.[i * 3], gg = sky?.[i * 3 + 1], b = sky?.[i * 3 + 2];
+    let full = -1, edge = false, solid = 1, r = sky ? sky[i * 3] : 0, gg = sky ? sky[i * 3 + 1] : 0, b = sky ? sky[i * 3 + 2] : 0;
     for (let k = 0; k < L; k++) {
       const t = layers[k].top, t0 = t[a], t1 = t[a + 1];
       if (y1 <= t0 && y1 <= t1) continue;
@@ -169,11 +205,11 @@ window.paintLand = (g, sky, skyMark, layers) => {
       if (!edge) { r = c[0]; gg = c[1]; b = c[2]; }
       else {
         // The front layer covers part of this cell. Whatever is behind shows in the rest.
-        let n = 0, key = 0, mul = 1, br = r, bg2 = gg, bb = b;
-        for (let k = full + 1; k < L; k++) if (py > layers[k].top[a]) { [br, bg2, bb] = toneOf(k, x); break; }
+        let n = 0, key = 0, mul = 1, br = r, bg2 = gg, bb = b, backed = !!sky;
+        for (let k = full + 1; k < L; k++) if (py > layers[k].top[a]) { [br, bg2, bb] = toneOf(k, x); backed = true; break; }
         for (let k = 0; k < 6; k++, mul *= 5) if (y0 + ((k >> 1) + 0.5) * sy > layers[full].top[a + (k & 1)]) { n++; key += 4 * mul; }
         n /= 6;
-        if (br === undefined) { [br, bg2, bb] = c; solid = n; }
+        if (!backed) { [br, bg2, bb] = c; solid = n; }
         r = mix(br, c[0], n); gg = mix(bg2, c[1], n); b = mix(bb, c[2], n);
         const rim = layers[full].rim;
         if (rim && n > 0.1) {
@@ -185,15 +221,16 @@ window.paintLand = (g, sky, skyMark, layers) => {
       }
     }
     pen.a = 1;
-    const s = full < 0 ? skyMark(x, y, px, py) : layers[full].mark(x, y, px, py, py - layers[full].top[a]);
-    glyph[i] = IX[s];
+    const s = full >= 0 ? layers[full].mark(x, y, px, py, py - layers[full].top[a]) : skyMark ? skyMark(x, y, px, py) : " ";
+    glyph[i] = INDEX[s];
     fg[o] = pen.c[0]; fg[o + 1] = pen.c[1]; fg[o + 2] = pen.c[2]; fg[o + 3] = 255 * pen.a * quiet[i];
     bg[o] = r; bg[o + 1] = gg; bg[o + 2] = b; bg[o + 3] = 255 * solid;
     if (solid < 1) fg[o + 3] *= solid;
   }
-};
+}
+
 /** Darken (k below 1) or brighten what is painted, inside a soft oval and only below `top`. */
-window.shade = (g, x, y, rx, ry, k, top) => {
+export function shade(g: GlyphGrid, x: number, y: number, rx: number, ry: number, k: number, top?: Float32Array): void {
   const { cols, rows, cw, ch, fg, bg } = g;
   for (let j = Math.max(0, ((y - ry) / ch) | 0); j < Math.min(rows, (y + ry) / ch); j++) for (let i = Math.max(0, ((x - rx) / cw) | 0); i < Math.min(cols, (x + rx) / cw); i++) {
     const d = (((i + 0.5) * cw - x) / rx) ** 2 + (((j + 0.5) * ch - y) / ry) ** 2;
@@ -201,17 +238,19 @@ window.shade = (g, x, y, rx, ry, k, top) => {
     const m = mix(k, 1, d), o = (j * cols + i) * 4;
     for (let c = 0; c < 3; c++) { fg[o + c] *= m; bg[o + c] *= m; }
   }
-};
+}
+
 /** Knee or elbow between two points, for a limb in two parts. */
-window.joint = (ax, ay, bx, by, l1, l2, side) => {
+export function joint(ax: number, ay: number, bx: number, by: number, l1: number, l2: number, side: number): [x: number, y: number] {
   const dx = bx - ax, dy = by - ay, d = clamp(Math.hypot(dx, dy), 1, (l1 + l2) * 0.999);
   const a = Math.atan2(dy, dx) + side * Math.acos(clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1));
   return [ax + Math.cos(a) * l1, ay + Math.sin(a) * l1];
-};
+}
+
 /** Switch text between light and dark, by how bright the scene behind it is right now. Returns that brightness, 0 to 1. */
-window.inkFor = (g, selector, name) => {
-  const b = document.querySelector(selector).getBoundingClientRect(), y = clamp(((b.top + b.height * 0.6) / g.ch) | 0, 0, g.rows - 1);
-  const seen = [];
+export function inkFor(g: GlyphGrid, element: Element, name: string): number {
+  const b = element.getBoundingClientRect(), y = clamp(((b.top + b.height * 0.6) / g.ch) | 0, 0, g.rows - 1);
+  const seen: number[] = [];
   for (let px = b.left; px < b.right; px += 20) {
     const o = (y * g.cols + clamp((px / g.cw) | 0, 0, g.cols - 1)) * 4;
     seen.push(0.2126 * (g.bg[o] / 255) ** 2.2 + 0.7152 * (g.bg[o + 1] / 255) ** 2.2 + 0.0722 * (g.bg[o + 2] / 255) ** 2.2);
@@ -220,4 +259,4 @@ window.inkFor = (g, selector, name) => {
   const on = document.body.classList.contains(name), middle = seen.sort((p, q) => p - q)[seen.length >> 1];
   document.body.classList.toggle(name, middle > (on ? 0.17 : 0.21));
   return middle;
-};
+}
