@@ -9,6 +9,8 @@ body { overflow: hidden; -webkit-font-smoothing: antialiased; color: var(--light
 h1, h2, p, dl, dd { margin: 0; }
 button, input, textarea { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; }
 button { cursor: pointer; }
+a { color: var(--lamp); text-underline-offset: 0.22em; }
+a:hover { color: var(--light); }
 :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
 [hidden] { display: none !important; }
 
@@ -38,6 +40,9 @@ textarea:focus, input:focus { outline: none; border-color: var(--lamp); }
 .go:disabled { opacity: 0.6; cursor: default; }
 .foot { display: flex; flex-wrap: wrap; gap: 0 1.2rem; margin-top: 0.8rem; }
 #done p { margin-top: 0.5rem; }
+#done p + p { margin-top: 0.9rem; }
+#done a { position: relative; font-weight: 600; }
+#done a::after { content: ""; position: absolute; inset: -11px; }
 
 /* The owner's page needs more room for reading. */
 .reading { --band: 56vh; }
