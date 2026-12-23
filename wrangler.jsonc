@@ -1,0 +1,12 @@
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "slambook",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "send_metrics": false,
+  // Everything in public/ is served as it is. Only /api/entries reaches the worker.
+  "assets": { "directory": "public" },
+  // Before the first deploy, add the "database_id" that `wrangler d1 create slambook` prints.
+  "d1_databases": [{ "binding": "DB", "database_name": "slambook" }],
+  "ratelimits": [{ "name": "LIMIT", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }]
+}

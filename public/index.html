@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vaibhav's slam book</title>
+<meta name="description" content="A few quick questions. Only I can read your answers.">
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="book.css">
+<script src="shared/glyphs.js" defer></script>
+<script src="shared/scene.js" defer></script>
+<script src="shared/lit.js" defer></script>
+<script src="fill.js" type="module"></script>
+</head>
+<body>
+<canvas id="scene" aria-hidden="true"></canvas>
+<h1>Vaibhav's slam book</h1>
+<div class="controls"><button type="button" data-pause>Pause</button></div>
+<main>
+  <form id="book" novalidate>
+    <label for="answer" aria-live="polite"></label>
+    <div class="line">
+      <textarea id="answer" rows="1" aria-describedby="note"></textarea>
+      <button class="go">Next</button>
+    </div>
+    <div class="foot">
+      <button type="button" id="back">Back</button>
+      <span id="count"></span>
+      <p id="note" role="status"></p>
+    </div>
+  </form>
+  <section id="done" hidden>
+    <h2 tabindex="-1"></h2>
+    <p>Your page is in my book. Nobody else can read it.</p>
+  </section>
+</main>
+</body>
+</html>

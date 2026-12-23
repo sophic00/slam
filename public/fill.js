@@ -1,0 +1,101 @@
+import { QUESTIONS } from "./questions.js";
+import { HOURS, startFlock } from "./flock.js";
+
+const $ = (id) => document.getElementById(id);
+const form = $("book"), label = form.querySelector("label"), answer = $("answer"), go = form.querySelector(".go"), back = $("back"), count = $("count"), note = $("note");
+const last = QUESTIONS.length - 1;
+
+// Kept until it is sent, so nothing is lost if the phone reloads the page.
+const DRAFT = "slambook-draft";
+const draft = JSON.parse(sessionStorage.getItem(DRAFT)) ?? { step: 0, said: {} };
+draft.step = Math.min(draft.step, last);
+const keep = () => sessionStorage.setItem(DRAFT, JSON.stringify(draft));
+
+const firstName = () => draft.said.name.split(/\s+/)[0].slice(0, 14);
+/** The birds repeat the last answer if it is short. Otherwise the question has its own word. */
+function wordFor(step) {
+  if (step === 1) return firstName();
+  const before = step && draft.said[QUESTIONS[step - 1].id];
+  return before && before.length <= 14 ? before : QUESTIONS[step].birds;
+}
+/** The book starts in the morning and ends at night. */
+const hourFor = (step) => Math.round((step / last) * (HOURS.length - 1));
+
+const flock = startFlock(wordFor(draft.step), hourFor(draft.step));
+
+function show() {
+  const { step, said } = draft, q = QUESTIONS[step];
+  label.textContent = q.ask;
+  answer.value = said[q.id] ?? "";
+  answer.maxLength = q.max;
+  answer.autocomplete = q.id === "name" ? "given-name" : "off";
+  answer.enterKeyHint = step === last ? "send" : "next";
+  back.hidden = step === 0;
+  count.textContent = `${step + 1} of ${QUESTIONS.length}`;
+  note.textContent = step === 0 ? "Skip any question after this one. Only I can read your answers." : "";
+  flock.idle = step === 0 ? ["Vaibhav", "slam book", "hello"] : [];
+  typed();
+}
+
+/** Fit the box and the button to what is in it. */
+function typed() {
+  answer.style.height = "auto";
+  answer.style.height = answer.scrollHeight + "px";
+  const empty = !answer.value.trim();
+  go.textContent = draft.step === last ? "Send" : draft.step && empty ? "Skip" : "Next";
+}
+
+function move(by) {
+  draft.said[QUESTIONS[draft.step].id] = answer.value.trim();
+  draft.step += by;
+  keep();
+  show();
+  flock.write(wordFor(draft.step), hourFor(draft.step));
+  answer.focus();
+}
+
+async function send() {
+  draft.said[QUESTIONS[last].id] = answer.value.trim();
+  keep();
+  go.disabled = back.disabled = answer.readOnly = true;
+  go.textContent = "Sending";
+  note.textContent = "";
+  const status = await fetch("/api/entries", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(draft.said) }).then((r) => r.status, () => 0);
+  go.disabled = back.disabled = answer.readOnly = false;
+  typed();
+  if (status !== 201) {
+    note.textContent = status === 429 ? "Too many at once. Wait a minute, then press Send again." : "That didn't send. Your answers are still here, so press Send again.";
+    return;
+  }
+  sessionStorage.removeItem(DRAFT);
+  form.hidden = true;
+  $("done").hidden = false;
+  const thanks = $("done").querySelector("h2");
+  thanks.textContent = `Thank you, ${draft.said.name}.`;
+  thanks.focus();
+  flock.idle = [firstName(), "thank you"];
+  flock.write("thank you");
+}
+
+form.addEventListener("submit", (e) => {
+  e.preventDefault();
+  if (go.disabled) return;
+  if (draft.step === 0 && !answer.value.trim()) {
+    note.textContent = "Write your name first, so I know whose page this is.";
+    return answer.focus();
+  }
+  draft.step === last ? send() : move(1);
+});
+back.addEventListener("click", () => move(-1));
+answer.addEventListener("input", () => { typed(); draft.said[QUESTIONS[draft.step].id] = answer.value; keep(); });
+answer.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
+  e.preventDefault();
+  if (!e.repeat) form.requestSubmit();
+});
+// Pressing a button must not take the focus, or a phone would close its keyboard after every answer.
+form.addEventListener("mousedown", (e) => e.target.closest("button") && e.preventDefault());
+
+show();
+document.fonts.ready.then(typed);
+if (matchMedia("(pointer: fine)").matches) answer.focus();

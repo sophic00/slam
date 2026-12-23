@@ -1,0 +1,68 @@
+@font-face { font-family: "Familjen Grotesk"; font-weight: 400 700; src: url(shared/fonts/familjen-grotesk-latin-wght-normal.woff2); }
+@font-face { font-family: "Overpass Mono"; font-weight: 300 700; src: url(shared/fonts/overpass-mono-latin-wght-normal.woff2); }
+
+:root { --land: #17322c; --light: #f3f1d8; --lamp: #ffe39a; --band: clamp(230px, 31vh, 290px); --edge: clamp(20px, 5vw, 72px); }
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+/* The land is part of the background too, so the text stays readable before the scene starts, or without it. */
+body { overflow: hidden; -webkit-font-smoothing: antialiased; color: var(--light); font: 500 17px/1.5 "Familjen Grotesk", sans-serif; background: linear-gradient(var(--land), var(--land)) bottom / 100% var(--band) no-repeat, linear-gradient(#b9d3cf 0%, #dfe8d3 38%, #f8e3b0 66%, #f5b98f 80%); }
+h1, h2, p, dl, dd { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; background: none; border: 0; border-radius: 0; padding: 0; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+[hidden] { display: none !important; }
+
+/* --top and --tall are set while a phone's keyboard is open. */
+#scene { position: fixed; left: 0; top: var(--top, 0px); width: 100%; height: var(--tall, 100%); display: block; }
+main { position: fixed; left: 0; right: 0; top: calc(var(--top, 0px) + var(--tall, 100%) - var(--band)); height: var(--band); padding: clamp(24px, 4.5vh, 40px) var(--edge) 16px; }
+/* A hair short of opaque: Chrome can otherwise leave a dark hole in the canvas behind. */
+main, h1, .controls { opacity: 0.999; }
+
+h1, .controls { position: fixed; top: calc(var(--top, 0px) + 20px); color: var(--land); font-size: 1.1rem; font-weight: 700; transition: color 0.8s; }
+h1 { left: var(--edge); }
+.controls { right: var(--edge); display: flex; gap: 1.5rem; }
+.dark-left h1, .dark-right .controls { color: var(--light); }
+.controls button, #back { position: relative; font-weight: 600; }
+.controls button::after, #back::after { content: ""; position: absolute; inset: -11px; } /* Easier to hit with a thumb. */
+.controls button:hover, #back:hover { text-decoration: underline; text-underline-offset: 0.22em; }
+
+form, #done { max-width: 42rem; }
+label, h2 { display: block; font-size: 1.9rem; font-weight: 700; line-height: 1.2; }
+h2:focus { outline: none; }
+.line { display: flex; align-items: flex-end; gap: 1.2rem; margin-top: 0.9rem; }
+textarea, input { flex: 1; min-width: 0; display: block; resize: none; font-size: 1.3rem; line-height: 1.4; max-height: calc(4.2em + 8px); padding: 0 0 5px; border-bottom: 3px solid rgb(243 241 216 / 0.45); caret-color: var(--lamp); }
+textarea:focus, input:focus { outline: none; border-color: var(--lamp); }
+.go { min-width: 5.6rem; height: 46px; padding: 0 1.2rem; font-weight: 700; font-size: 1.1rem; color: var(--land); background: var(--lamp); }
+@media (hover: hover) { .go:hover { background: var(--light); } }
+.go:focus-visible { outline-color: var(--lamp); }
+.go:disabled { opacity: 0.6; cursor: default; }
+.foot { display: flex; flex-wrap: wrap; gap: 0 1.2rem; margin-top: 0.8rem; }
+#done p { margin-top: 0.5rem; }
+
+/* The owner's page needs more room for reading. */
+.reading { --band: 56vh; }
+#pages { height: 100%; display: grid; grid-template-columns: minmax(8rem, 15rem) minmax(0, 40rem); gap: 1rem 4rem; }
+nav, #pages section { overflow: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: rgb(243 241 216 / 0.4) transparent; }
+nav { display: flex; flex-direction: column; align-items: flex-start; gap: 0.15rem; padding: 4px; }
+nav button { flex: none; max-width: 100%; overflow-wrap: anywhere; text-align: left; font-size: 1.5rem; font-weight: 700; line-height: 1.35; }
+nav button[aria-current="true"], nav button:hover { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 0.18em; }
+nav button:focus-visible { outline-offset: 0; }
+#pages section { padding: 6px 4px; }
+#pages section:focus-visible { outline-offset: -2px; }
+dt { opacity: 0.75; }
+dd { font-size: 1.2rem; font-weight: 700; line-height: 1.4; margin-bottom: 0.9rem; overflow-wrap: anywhere; white-space: pre-line; }
+
+@media (max-width: 760px) {
+  :root { --band: 248px; }
+  body { font-size: 16px; }
+  label, h2 { font-size: 1.4rem; }
+  .line { gap: 0.9rem; margin-top: 0.6rem; }
+  .typing { --band: 212px; background: var(--land); }
+  .typing main { padding-top: 18px; }
+  .reading { --band: 64vh; }
+  .reading main { padding-bottom: 0; }
+  #pages section { padding-bottom: 24px; }
+  #pages { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 0.6rem; }
+  nav { flex-direction: row; gap: 1.3rem; }
+  nav button { font-size: 1.3rem; white-space: nowrap; max-width: none; }
+}

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My slam book</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="book.css">
+<script src="shared/glyphs.js" defer></script>
+<script src="shared/scene.js" defer></script>
+<script src="shared/lit.js" defer></script>
+<script src="read.js" type="module"></script>
+</head>
+<body class="reading">
+<canvas id="scene" aria-hidden="true"></canvas>
+<h1>My slam book</h1>
+<div class="controls"><button type="button" id="lock" hidden>Lock</button><button type="button" data-pause>Pause</button></div>
+<main>
+  <form id="door" hidden>
+    <label for="key">Your key</label>
+    <div class="line">
+      <input id="key" type="password" autocomplete="current-password" aria-describedby="note" required>
+      <button class="go">Open</button>
+    </div>
+    <div class="foot"><p id="note" role="status"></p></div>
+  </form>
+  <div id="pages" hidden>
+    <nav aria-label="Friends"></nav>
+    <section aria-live="polite" tabindex="0"></section>
+  </div>
+</main>
+</body>
+</html>
