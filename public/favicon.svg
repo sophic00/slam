@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#96c0bd"/>
+      <stop offset="38%" stop-color="#d9e5ce"/>
+      <stop offset="68%" stop-color="#f8e1ab"/>
+      <stop offset="86%" stop-color="#f5b98f"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="32" height="32" rx="7"/></clipPath>
+    <clipPath id="train"><path d="M-1 17 H20.8 C23.7 17 25.7 19.6 26.3 23.5 H-1 Z"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="32" height="32" fill="url(#sky)"/>
+    <path d="M0 19 Q9 12.8 18 17.4 T32 15 V32 H0 Z" fill="#a3b48f"/>
+    <path d="M0 21 Q13 15.5 24 20 T32 18 V32 H0 Z" fill="#6d9077"/>
+    <path d="M5.2 9.8 C7.8 6.4 10.7 6.8 12.1 9.5 C13.5 6.8 16.4 6.4 19 9.8 C16.3 8.1 13.7 8.4 12.1 11.1 C10.5 8.4 7.9 8.1 5.2 9.8 Z" fill="#162c28"/>
+    <path d="M18.2 13.5 C20 11 22.1 11.3 23.1 13.3 C24.1 11.3 26.2 11 28 13.5 C26.1 12.2 24.3 12.5 23.1 14.5 C21.9 12.5 20.1 12.2 18.2 13.5 Z" fill="#162c28"/>
+    <g clip-path="url(#train)">
+      <rect x="-1" y="17" width="28" height="7" fill="#1b2f33"/>
+      <rect x="-1" y="17" width="28" height="1" fill="#0d1c1d"/>
+      <rect x="-1" y="21.3" width="28" height="1.6" fill="#e0623a"/>
+      <rect x="2.2" y="18.7" width="4.4" height="1.9" rx="0.45" fill="#ffe39a"/>
+      <rect x="8.8" y="18.7" width="4.4" height="1.9" rx="0.45" fill="#ffe39a"/>
+      <rect x="15.4" y="18.7" width="4.4" height="1.9" rx="0.45" fill="#ffe39a"/>
+    </g>
+    <rect y="23.5" width="32" height="8.5" fill="#17322c"/>
+    <rect y="23.5" width="32" height="1.2" fill="#c9a45a"/>
+  </g>
+</svg>
